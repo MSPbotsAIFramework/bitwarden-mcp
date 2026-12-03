@@ -135,7 +135,9 @@ class GatewayCredentialsMiddleware:
             identity_url=identity_url,
             client_id=client_id,
             client_secret=client_secret,
-            user_client_id=request.headers.get(self.settings.bitwarden_user_client_id_header.lower()),
+            user_client_id=request.headers.get(
+                self.settings.bitwarden_user_client_id_header.lower()
+            ),
             user_client_secret=request.headers.get(
                 self.settings.bitwarden_user_client_secret_header.lower()
             ),

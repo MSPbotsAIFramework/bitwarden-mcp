@@ -108,6 +108,33 @@ async def test_wrong_master_password_returns_unlock_failed_and_creates_nothing(b
     assert not bw.sends.calls
 
 
+async def test_every_bitwarden_request_carries_client_version(bw):
+    res = parse(await tool(send_client)(secret="s"))
+    assert "link" in res
+    for route in (bw.token, bw.profile, bw.sends):
+        assert route.calls.last.request.headers["bitwarden-client-version"] == "2026.12.0"
+
+
+async def test_client_version_overridable_by_env(bw, monkeypatch):
+    monkeypatch.setenv("BITWARDEN_CLIENT_VERSION", "2027.3.1")
+    parse(await tool(send_client)(secret="s"))
+    assert bw.token.calls.last.request.headers["bitwarden-client-version"] == "2027.3.1"
+
+
+async def test_login_failure_reports_bitwarden_reason_not_just_rejected_key(bw):
+    bw.token.respond(
+        400,
+        json={"error": "invalid_client_version", "error_description": "Please update your app"},
+    )
+    res = parse(await tool(send_client)(secret="s"))
+    assert res["error"] == "authentication_failed"
+    assert res["status"] == 400
+    assert "invalid_client_version" in res["message"]
+    assert "Please update your app" in res["message"]
+    assert "csecret" not in json.dumps(res)
+    assert not bw.sends.calls
+
+
 async def test_downstream_failures_return_structured_errors(bw):
     fn = tool(send_client)
 

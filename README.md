@@ -141,6 +141,7 @@ without a master password (SSO with Key Connector, trusted-device encryption) ar
 | `BITWARDEN_MASTER_PASSWORD` | — | Master password of the Send account |
 | `BITWARDEN_API_URL` | `https://api.bitwarden.com` | Public API base URL |
 | `BITWARDEN_IDENTITY_URL` | `https://identity.bitwarden.com` | Identity token endpoint base URL |
+| `BITWARDEN_CLIENT_VERSION` | `2026.12.0` | Sent as the `Bitwarden-Client-Version` header on every Bitwarden request. Bitwarden rejects logins without it (`version_header_missing`) or below its minimum supported version (`invalid_client_version`, "Please update your app"); raise it here when that minimum moves |
 | `AUTH_MODE` | `gateway` | `env` or `gateway` |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
 | `MCP_HTTP_PORT` | `8080` | HTTP server port |

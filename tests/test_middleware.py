@@ -106,6 +106,8 @@ def test_existing_member_tool_unchanged_with_org_headers():
         form = tok.calls.last.request.content.decode()
         assert "scope=api.organization" in form and "client_id=organization.1" in form
         assert members.calls.last.request.headers["authorization"] == "Bearer orgtok"
+        assert tok.calls.last.request.headers["bitwarden-client-version"] == "2026.12.0"
+        assert members.calls.last.request.headers["bitwarden-client-version"] == "2026.12.0"
 
 
 def test_org_only_tenant_gets_clear_send_error():

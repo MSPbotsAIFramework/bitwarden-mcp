@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from . import send_crypto as sc
-from .api_client import DEFAULT_API_URL, DEFAULT_IDENTITY_URL
+from .api_client import DEFAULT_API_URL, DEFAULT_IDENTITY_URL, client_headers
 
 USER_TOKEN_SCOPE = "api"
 DEVICE_TYPE_SDK = "21"
@@ -53,6 +53,29 @@ def _bitwarden_message(resp: httpx.Response) -> str:
     return f"HTTP {resp.status_code}"
 
 
+def _identity_message(resp: httpx.Response) -> str:
+    """Login failure text from Bitwarden's own error codes (never echoes credentials).
+
+    Identity answers e.g. {"error": "invalid_client"} for a bad API key, or
+    version_header_missing / invalid_client_version when the client version is not accepted,
+    so the cause is visible instead of always reading as a rejected key.
+    """
+    parts: list[str] = []
+    try:
+        body = resp.json()
+        if isinstance(body, dict):
+            for key in ("error", "error_description", "ErrorModel", "message", "Message"):
+                val = body.get(key)
+                if isinstance(val, dict):
+                    val = _pick(val, "Message", "message")
+                if isinstance(val, str) and val and val not in parts:
+                    parts.append(val)
+    except Exception:
+        pass
+    detail = ": " + "; ".join(parts) if parts else ""
+    return f"Bitwarden login failed (HTTP {resp.status_code}){detail}"
+
+
 @dataclass(frozen=True)
 class SendCredentials:
     client_id: str
@@ -77,7 +100,7 @@ class BitwardenSendClient:
         hide_text: bool,
     ) -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+            async with httpx.AsyncClient(timeout=TIMEOUT, headers=client_headers()) as http:
                 token = await self._login(http)
                 user_key = await self._unlock(http, token)
                 body, seed = self._build_send(
@@ -125,7 +148,8 @@ class BitwardenSendClient:
         if resp.status_code >= 400:
             raise SendError(
                 "authentication_failed",
-                message=f"Bitwarden rejected the user API key (HTTP {resp.status_code})",
+                status=resp.status_code,
+                message=_identity_message(resp),
             )
         return resp.json()
 

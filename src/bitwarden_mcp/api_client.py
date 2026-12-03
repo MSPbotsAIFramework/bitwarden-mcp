@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 import httpx
@@ -8,6 +9,19 @@ DEFAULT_IDENTITY_URL = "https://identity.bitwarden.com"
 # OAuth2 client_credentials scope for organization management via the Public API.
 # https://bitwarden.com/help/public-api/
 TOKEN_SCOPE = "api.organization"
+
+# Bitwarden's servers reject identity requests that carry no `Bitwarden-Client-Version`
+# header (400 version_header_missing) or one below their minimum supported client version
+# (400 invalid_client_version). The minimum moves up over time, so the value is
+# overridable via BITWARDEN_CLIENT_VERSION without a code change.
+CLIENT_VERSION_HEADER = "Bitwarden-Client-Version"
+DEFAULT_CLIENT_VERSION = "2026.12.0"
+
+
+def client_headers() -> dict[str, str]:
+    """Headers every request to Bitwarden (identity and API) must carry."""
+    version = os.environ.get("BITWARDEN_CLIENT_VERSION", "").strip() or DEFAULT_CLIENT_VERSION
+    return {CLIENT_VERSION_HEADER: version}
 
 
 class BitwardenError(Exception):
@@ -39,7 +53,7 @@ class BitwardenClient:
         self._identity_url = identity_url.rstrip("/")
 
     async def _fetch_access_token(self) -> str:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.post(
                 f"{self._identity_url}/connect/token",
                 data={
@@ -72,7 +86,7 @@ class BitwardenClient:
 
     async def get(self, path: str, params: dict | None = None) -> Any:
         headers = await self._headers()
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.get(
                 f"{self._api_url}{path}",
                 headers=headers,
@@ -83,7 +97,7 @@ class BitwardenClient:
 
     async def post(self, path: str, body: Any = None) -> Any:
         headers = await self._headers()
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.post(
                 f"{self._api_url}{path}",
                 headers=headers,
@@ -94,7 +108,7 @@ class BitwardenClient:
 
     async def put(self, path: str, body: Any = None) -> Any:
         headers = await self._headers()
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.put(
                 f"{self._api_url}{path}",
                 headers=headers,
@@ -105,7 +119,7 @@ class BitwardenClient:
 
     async def delete(self, path: str) -> Any:
         headers = await self._headers()
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.delete(
                 f"{self._api_url}{path}",
                 headers=headers,
