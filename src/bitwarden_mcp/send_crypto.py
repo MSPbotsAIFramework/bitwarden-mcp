@@ -23,7 +23,16 @@ DEFAULT_SEND_LINK_BASE = "https://send.bitwarden.com/#"  # PRD-22483: no slash a
 
 
 class UnlockError(Exception):
-    """The key material could not be decrypted (wrong master password or bad data)."""
+    """The key material could not be decrypted.
+
+    `reason` is a short, secret-free code telling the causes apart: `mac_mismatch` (the derived
+    master key is wrong: password, salt or KDF parameters), `unsupported_key_type:<n>`,
+    `unsupported_key_length:<n>` (e.g. a newer COSE user key) or `malformed`.
+    """
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)
 
 
 def derive_master_key(
@@ -72,29 +81,52 @@ def encrypt_enc_string(data: bytes, key: bytes, iv: bytes | None = None) -> str:
     return f"2.{_b64(iv)}|{_b64(ct)}|{_b64(mac)}"
 
 
-def decrypt_enc_string(enc_string: str, key: bytes) -> bytes:
+def enc_string_type(enc_string: str) -> str:
+    """The EncString type digit ("0", "2", "7", ...), or "?" if it has none."""
+    kind, sep, _ = enc_string.partition(".")
+    return kind if sep and kind.isdigit() else "?"
+
+
+def _cbc_decrypt(key: bytes, iv: bytes, ct: bytes) -> bytes:
     try:
-        kind, rest = enc_string.split(".", 1)
-        if kind != "2":
-            raise UnlockError("unsupported EncString type")
-        iv, ct, mac = (base64.b64decode(p) for p in rest.split("|"))
-    except UnlockError:
-        raise
+        dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+        padded = dec.update(ct) + dec.finalize()
+        unpadder = padding.PKCS7(128).unpadder()
+        return unpadder.update(padded) + unpadder.finalize()
+    except ValueError as exc:
+        raise UnlockError("bad_padding") from exc
+
+
+def decrypt_enc_string(enc_string: str, key: bytes) -> bytes:
+    kind = enc_string_type(enc_string)
+    if kind != "2":
+        raise UnlockError(f"unsupported_key_type:{kind}")
+    try:
+        iv, ct, mac = (base64.b64decode(p) for p in enc_string.split(".", 1)[1].split("|"))
     except Exception as exc:
-        raise UnlockError("malformed EncString") from exc
+        raise UnlockError("malformed") from exc
     expected = hmac.new(key[32:64], iv + ct, hashlib.sha256).digest()
     if not hmac.compare_digest(expected, mac):
-        raise UnlockError("MAC check failed")
-    dec = Cipher(algorithms.AES(key[:32]), modes.CBC(iv)).decryptor()
-    padded = dec.update(ct) + dec.finalize()
-    unpadder = padding.PKCS7(128).unpadder()
-    return unpadder.update(padded) + unpadder.finalize()
+        raise UnlockError("mac_mismatch")
+    return _cbc_decrypt(key[:32], iv, ct)
 
 
 def unlock_user_key(protected_key: str, master_key: bytes) -> bytes:
-    user_key = decrypt_enc_string(protected_key, stretch(master_key))
+    """Decrypt the master-key-wrapped user key, as the official clients do.
+
+    Type 2 (AES-CBC + HMAC) is decrypted with the stretched master key. Type 0 (AES-CBC, no
+    MAC) is a legacy format from old accounts and is decrypted with the master key itself.
+    """
+    if enc_string_type(protected_key) == "0":
+        try:
+            iv, ct = (base64.b64decode(p) for p in protected_key.split(".", 1)[1].split("|"))
+        except Exception as exc:
+            raise UnlockError("malformed") from exc
+        user_key = _cbc_decrypt(master_key, iv, ct)
+    else:
+        user_key = decrypt_enc_string(protected_key, stretch(master_key))
     if len(user_key) != 64:
-        raise UnlockError("unsupported user key length")
+        raise UnlockError(f"unsupported_key_length:{len(user_key)}")
     return user_key
 
 

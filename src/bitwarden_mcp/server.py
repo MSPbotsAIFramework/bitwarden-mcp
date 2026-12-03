@@ -13,6 +13,17 @@ from .config import Settings
 from .send_client import BitwardenSendClient, SendCredentials
 
 
+def _utf8_header(value: str | None) -> str | None:
+    """Starlette decodes header bytes as latin-1; a UTF-8 master password (non-ASCII
+    characters) would otherwise reach the KDF as mojibake and never unlock."""
+    if not value:
+        return value
+    try:
+        return value.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return value
+
+
 @dataclass(frozen=True)
 class BitwardenCredentials:
     """Per-request credentials. Either set may be absent (a tenant can configure only one)."""
@@ -141,8 +152,8 @@ class GatewayCredentialsMiddleware:
             user_client_secret=request.headers.get(
                 self.settings.bitwarden_user_client_secret_header.lower()
             ),
-            master_password=request.headers.get(
-                self.settings.bitwarden_master_password_header.lower()
+            master_password=_utf8_header(
+                request.headers.get(self.settings.bitwarden_master_password_header.lower())
             ),
         )
 

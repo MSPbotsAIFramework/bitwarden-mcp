@@ -182,3 +182,12 @@ def test_concurrent_requests_isolated():
             "Bearer tok-user.B",
         ]
         assert len(tok.calls) == 2
+
+
+def test_master_password_header_is_read_as_utf8():
+    from bitwarden_mcp.server import _utf8_header
+
+    raw = "pässwörd-密码"
+    assert _utf8_header(raw.encode("utf-8").decode("latin-1")) == raw
+    assert _utf8_header("plain-ascii") == "plain-ascii"
+    assert _utf8_header(None) is None

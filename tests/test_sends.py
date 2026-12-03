@@ -135,6 +135,48 @@ async def test_login_failure_reports_bitwarden_reason_not_just_rejected_key(bw):
     assert not bw.sends.calls
 
 
+async def test_unlock_failure_reports_secret_free_diagnostics(bw):
+    res = parse(await tool(lambda: send_client("wrong-pass"))(secret="s"))
+    assert res["error"] == "unlock_failed"
+    assert res["reason"] == "mac_mismatch"
+    assert res["key_type"] == "2"
+    assert res["kdf"] == {"kdf": 0, "iterations": 1000, "memory": None, "parallelism": None}
+    assert res["kdf_source"] == "token"
+    dumped = json.dumps(res)
+    assert "wrong-pass" not in dumped and EMAIL.lower() not in dumped.lower()
+    assert bw.protected not in dumped
+
+
+async def test_master_password_unlock_options_are_preferred(bw):
+    from tests.conftest import make_account
+
+    user_key, protected = make_account(kdf=1, iterations=2)
+    bw.token.respond(
+        200,
+        json={
+            "access_token": "t",
+            "Key": "2.stale|stale|stale",
+            "Kdf": 0,
+            "KdfIterations": 600000,
+            "UserDecryptionOptions": {
+                "MasterPasswordUnlock": {
+                    "Kdf": {"KdfType": 1, "Iterations": 2, "Memory": 16, "Parallelism": 2},
+                    "MasterKeyEncryptedUserKey": protected,
+                    "Salt": EMAIL.lower(),
+                }
+            },
+        },
+    )
+    res = parse(await tool(send_client)(secret="s"))
+    assert "link" in res, res
+
+    res = parse(await tool(lambda: send_client("wrong-pass"))(secret="s"))
+    assert res["kdf_source"] == "master_password_unlock"
+    assert res["salt_matches_profile_email"] is True
+    assert res["kdf_matches_top_level"] is False
+    assert res["key_matches_top_level"] is False
+
+
 async def test_downstream_failures_return_structured_errors(bw):
     fn = tool(send_client)
 

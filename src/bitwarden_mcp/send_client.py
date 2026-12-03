@@ -76,6 +76,44 @@ def _identity_message(resp: httpx.Response) -> str:
     return f"Bitwarden login failed (HTTP {resp.status_code}){detail}"
 
 
+def _norm(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _same(a: Any, b: Any) -> bool:
+    return (None if a is None else int(a)) == (None if b is None else int(b))
+
+
+def _master_password_unlock(token: dict) -> dict | None:
+    """`UserDecryptionOptions.MasterPasswordUnlock` from the token response, flattened."""
+    options = _pick(token, "UserDecryptionOptions", "userDecryptionOptions")
+    if not isinstance(options, dict):
+        return None
+    mpu = _pick(options, "MasterPasswordUnlock", "masterPasswordUnlock")
+    if not isinstance(mpu, dict):
+        return None
+    kdf = _pick(mpu, "Kdf", "kdf")
+    if not isinstance(kdf, dict):
+        return None
+    return {
+        "key": _pick(mpu, "MasterKeyEncryptedUserKey", "masterKeyEncryptedUserKey"),
+        "salt": _pick(mpu, "Salt", "salt"),
+        "kdf": _pick(kdf, "KdfType", "kdfType"),
+        "iterations": _pick(kdf, "Iterations", "iterations"),
+        "memory": _pick(kdf, "Memory", "memory"),
+        "parallelism": _pick(kdf, "Parallelism", "parallelism"),
+    }
+
+
+def _unlock_message(exc: Exception) -> str:
+    reason = getattr(exc, "reason", "")
+    if reason in ("mac_mismatch", "bad_padding"):
+        return "The master password could not unlock the account key"
+    if reason.startswith(("unsupported_key_type", "unsupported_key_length")):
+        return "The account key uses a format this connector does not support yet"
+    return "The account key could not be unlocked"
+
+
 @dataclass(frozen=True)
 class SendCredentials:
     client_id: str
@@ -154,30 +192,57 @@ class BitwardenSendClient:
         return resp.json()
 
     async def _unlock(self, http: httpx.AsyncClient, token: dict) -> bytes:
-        protected_key = _pick(token, "Key", "key")
-        if not protected_key:
+        """Derive the master key and decrypt the user key.
+
+        Prefers `UserDecryptionOptions.MasterPasswordUnlock` (KDF, salt and wrapped user key, what
+        current Bitwarden clients read) and falls back to the deprecated top-level `Key` / `Kdf*`
+        fields with the profile email as salt. On failure the error carries secret-free
+        diagnostics (which step failed, the KDF parameters used, whether the sources agree).
+        """
+        top = {
+            "key": _pick(token, "Key", "key"),
+            "kdf": _pick(token, "Kdf", "kdf"),
+            "iterations": _pick(token, "KdfIterations", "kdfIterations"),
+            "memory": _pick(token, "KdfMemory", "kdfMemory"),
+            "parallelism": _pick(token, "KdfParallelism", "kdfParallelism"),
+        }
+        mpu = _master_password_unlock(token)
+        src = mpu or top
+        if not src["key"]:
             raise SendError(
                 "unsupported_account",
                 message="Account has no master password (SSO / Key Connector)",
             )
-        kdf = _pick(token, "Kdf", "kdf")
-        iterations = _pick(token, "KdfIterations", "kdfIterations")
-        if kdf is None or not iterations:
+        if src["kdf"] is None or not src["iterations"]:
             raise SendError("unsupported_account", message="Account KDF settings were not returned")
         email = await self._email(http, token["access_token"])
+        salt = (mpu or {}).get("salt") or email
+        kdf_used = {k: src[k] for k in ("kdf", "iterations", "memory", "parallelism")}
         try:
             master_key = sc.derive_master_key(
                 self._c.master_password,
-                email,
-                int(kdf),
-                int(iterations),
-                _pick(token, "KdfMemory", "kdfMemory"),
-                _pick(token, "KdfParallelism", "kdfParallelism"),
+                salt,
+                int(src["kdf"]),
+                int(src["iterations"]),
+                src["memory"],
+                src["parallelism"],
             )
-            return sc.unlock_user_key(protected_key, master_key)
-        except (sc.UnlockError, ValueError):
+            return sc.unlock_user_key(src["key"], master_key)
+        except (sc.UnlockError, ValueError) as exc:
             raise SendError(
-                "unlock_failed", message="The master password could not unlock the account key"
+                "unlock_failed",
+                message=_unlock_message(exc),
+                reason=getattr(exc, "reason", "invalid_kdf_parameters"),
+                key_type=sc.enc_string_type(src["key"]),
+                kdf=kdf_used,
+                kdf_source="master_password_unlock" if mpu else "token",
+                salt_matches_profile_email=(
+                    None if not mpu else _norm(mpu.get("salt")) == _norm(email)
+                ),
+                kdf_matches_top_level=(
+                    None if not mpu else all(_same(kdf_used[k], top[k]) for k in kdf_used)
+                ),
+                key_matches_top_level=None if not mpu else mpu["key"] == top["key"],
             ) from None
 
     async def _email(self, http: httpx.AsyncClient, access_token: str) -> str:
