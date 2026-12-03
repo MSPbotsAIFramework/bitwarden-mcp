@@ -11,8 +11,9 @@ Related requirement: PRD-15544 ([Self-built MCP] MSPbots Integration - Bitwarden
 
 **Bitwarden Send:** `bitwarden_create_text_send` creates an end-to-end encrypted text Send in
 a Bitwarden account and returns the share link (PRD-22483). The Public API has no Send, so the
-tool logs in with a **user** API key and unlocks the account key with the master password, in
-memory, for that one request only (see "Authentication for Bitwarden Send").
+tool drives the official Bitwarden CLI (`bw`, bundled in the image): it logs in with a **user**
+API key, unlocks with the master password and creates the Send, in a temporary CLI data
+directory that is deleted after that one request (see "Authentication for Bitwarden Send").
 
 <div align="center">
 
@@ -130,6 +131,13 @@ that holds no vault items and exists only to send: its Send list is the audit tr
 personal API key in the web vault: Account settings → Security → Keys → View API key. Accounts
 without a master password (SSO with Key Connector, trusted-device encryption) are not supported.
 
+The encryption itself is done by the official CLI, not by this server, so new account key
+formats (e.g. Bitwarden's COSE "v2" user keys) work without code changes here. Credentials and
+the secret reach the CLI only via environment variables and stdin, never as command-line
+arguments. The CLI version is pinned in the `Dockerfile` (`BW_VERSION` / `BW_SHA256`); if
+Bitwarden raises its minimum client version and logins fail with "Please update your app",
+bump both and redeploy.
+
 ### Env mode variables (`AUTH_MODE=env`, local dev only)
 
 | Variable | Default | Description |
@@ -141,7 +149,8 @@ without a master password (SSO with Key Connector, trusted-device encryption) ar
 | `BITWARDEN_MASTER_PASSWORD` | — | Master password of the Send account |
 | `BITWARDEN_API_URL` | `https://api.bitwarden.com` | Public API base URL |
 | `BITWARDEN_IDENTITY_URL` | `https://identity.bitwarden.com` | Identity token endpoint base URL |
-| `BITWARDEN_CLIENT_VERSION` | `2026.12.0` | Sent as the `Bitwarden-Client-Version` header on every Bitwarden request. Bitwarden rejects logins without it (`version_header_missing`) or below its minimum supported version (`invalid_client_version`, "Please update your app"); raise it here when that minimum moves |
+| `BW_CLI_PATH` | `bw` | Path of the Bitwarden CLI used by the Send tool (the image ships it at `/usr/local/bin/bw`) |
+| `BITWARDEN_CLIENT_VERSION` | `2026.12.0` | Sent as the `Bitwarden-Client-Version` header on every Public API request (member and group tools). Bitwarden rejects logins without it (`version_header_missing`) or below its minimum supported version (`invalid_client_version`, "Please update your app"); raise it here when that minimum moves |
 | `AUTH_MODE` | `gateway` | `env` or `gateway` |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
 | `MCP_HTTP_PORT` | `8080` | HTTP server port |
@@ -202,7 +211,7 @@ Base URL: `https://api.bitwarden.com` (default; overridable per-request, see Aut
 | `bitwarden_create_group` | Create a new vault group | `name` (string, required), `access_all` (bool, optional, default false), `external_id` (string, optional) |
 | `bitwarden_list_member_groups` | View the groups the specified member currently belongs to | `member_id` (string, required) |
 | `bitwarden_update_member_groups` | **Core operation**: assign the member to the specified set of vault groups (full overwrite, not incremental append) | `member_id` (string, required), `group_ids` (string[], required) |
-| `bitwarden_create_text_send` | Create a text Send in the sending account and return its share link. Each call creates a new Send; do not retry after a success. Errors are JSON with `error` = `invalid_argument`, `missing_credentials`, `authentication_failed`, `unlock_failed`, `unsupported_account` or `bitwarden_error` | `secret` (string, required, 1..1000 chars), `expiration_hours` (int, optional, default 24, 1..720), `max_access_count` (int, optional, default 1, 1..100), `name` (string, optional, default `Credentials`, max 100), `hide_text` (bool, optional, default true) |
+| `bitwarden_create_text_send` | Create a text Send in the sending account and return its share link. Each call creates a new Send; do not retry after a success. Errors are JSON with `error` = `invalid_argument`, `missing_credentials`, `authentication_failed`, `unlock_failed` or `bitwarden_error` | `secret` (string, required, 1..1000 chars), `expiration_hours` (int, optional, default 24, 1..720), `max_access_count` (int, optional, default 1, 1..100), `name` (string, optional, default `Credentials`, max 100), `hide_text` (bool, optional, default true) |
 
 **Member `type` (role) enum:** `0`=Owner, `1`=Admin, `2`=User (default/regular Member), `3`=Manager, `4`=Custom.
 **Member `status` enum (read-only):** `0`=Invited, `1`=Accepted, `2`=Confirmed.

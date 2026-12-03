@@ -1,71 +1,54 @@
-"""Shared helpers: a fake Bitwarden (identity, profile, sends) built on respx."""
+"""Shared helpers: a fake Bitwarden CLI (tests/fake_bw.py) wired in via BW_CLI_PATH."""
 
-import base64
 import json
-import os
+import shutil
+import sys
+from pathlib import Path
 
 import pytest
-import respx
 
-from bitwarden_mcp import send_crypto as sc
 from bitwarden_mcp.config import Settings
 from bitwarden_mcp.send_client import BitwardenSendClient, SendCredentials
 
 API = "https://api.bitwarden.com"
 IDENTITY = "https://identity.bitwarden.com"
-EMAIL = "Sender@Example.com"
 PASSWORD = "right-pass"
-FAST_ITERATIONS = 1000
 
 
-def make_account(password=PASSWORD, email=EMAIL, kdf=0, iterations=FAST_ITERATIONS):
-    user_key = os.urandom(64)
-    master = sc.derive_master_key(
-        password, email, kdf, iterations, 16 if kdf else None, 2 if kdf else None
-    )
-    protected = sc.encrypt_enc_string(user_key, sc.stretch(master))
-    return user_key, protected
+class FakeBw:
+    def __init__(self, root: Path):
+        self.root = root
+
+    def set(self, **scenario):
+        (self.root / "scenario.json").write_text(json.dumps(scenario))
+
+    @property
+    def calls(self) -> list[dict]:
+        f = self.root / "calls.jsonl"
+        return [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
+
+    def calls_for(self, *prefix: str) -> list[dict]:
+        return [c for c in self.calls if c["args"][: len(prefix)] == list(prefix)]
 
 
 @pytest.fixture
-def bw():
-    """Mocked Bitwarden for one account; yields an object with the routes and user key."""
-    user_key, protected = make_account()
-    with respx.mock(assert_all_called=False) as router:
-        token = router.post(f"{IDENTITY}/connect/token").respond(
-            200,
-            json={
-                "access_token": "tok-1",
-                "Key": protected,
-                "Kdf": 0,
-                "KdfIterations": FAST_ITERATIONS,
-            },
-        )
-        profile = router.get(f"{API}/accounts/profile").respond(200, json={"email": EMAIL})
-        sends = router.post(f"{API}/sends").respond(
-            200, json={"id": "send-uuid", "accessId": "AcC3ssId"}
-        )
-
-        class Env:
-            pass
-
-        env = Env()
-        env.router, env.token, env.profile, env.sends = router, token, profile, sends
-        env.user_key, env.protected = user_key, protected
-        yield env
+def bw(tmp_path, monkeypatch):
+    root = tmp_path / "bw"
+    root.mkdir()
+    shutil.copy(Path(__file__).with_name("fake_bw.py"), root / "fake_bw.py")
+    exe = root / "bw"
+    exe.write_text(f'#!/bin/sh\nexec {sys.executable} {root / "fake_bw.py"} "$@"\n')
+    exe.chmod(0o755)
+    monkeypatch.setenv("BW_CLI_PATH", str(exe))
+    fake = FakeBw(root)
+    fake.set()
+    return fake
 
 
-def send_client(password=PASSWORD, api_url=API):
-    return BitwardenSendClient(SendCredentials("user.abc", "csecret", password, api_url, IDENTITY))
-
-
-def last_body(route) -> dict:
-    return json.loads(route.calls.last.request.content)
-
-
-def b64url_seed(link: str) -> bytes:
-    frag = link.rsplit("/", 1)[1]
-    return base64.urlsafe_b64decode(frag + "=" * (-len(frag) % 4))
+def send_client(password=PASSWORD, client_id="user.abc", api_url=API, identity_url=IDENTITY):
+    return BitwardenSendClient(
+        SendCredentials(client_id, "csecret", password, api_url, identity_url)
+    )
 
 
 def gateway_settings() -> Settings:

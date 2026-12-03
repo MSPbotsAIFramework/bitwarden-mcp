@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 from bitwarden_mcp.__main__ import _build_http_app
 from bitwarden_mcp.server import create_mcp_server
-from tests.conftest import API, EMAIL, IDENTITY, gateway_settings, make_account
+from tests.conftest import API, IDENTITY, gateway_settings
 
 ORG = {"x-bitwarden-client-id": "organization.1", "x-bitwarden-client-secret": "os"}
 USER = {
@@ -125,63 +125,30 @@ def test_org_only_tenant_gets_clear_send_error():
         assert json.loads(text)["error"] == "missing_credentials"
 
 
-def test_concurrent_requests_isolated():
-    _, protected = make_account()
-    with respx.mock(assert_all_called=False) as r:
-        r.route(host="testserver").pass_through()
+def test_concurrent_requests_isolated(bw):
+    app = _app()
 
-        def token(request):
-            from urllib.parse import parse_qs
+    def run(client, cid):
+        headers = USER | {"x-bitwarden-user-client-id": cid}
+        sid = _session(client, headers)
+        resp = _rpc(
+            client,
+            headers,
+            "tools/call",
+            {"name": "bitwarden_create_text_send", "arguments": {"secret": "s"}},
+            sid,
+            5,
+        )
+        return json.loads(_data(resp)["result"]["content"][0]["text"])
 
-            import httpx
-
-            cid = parse_qs(request.content.decode())["client_id"][0]
-            return httpx.Response(
-                200,
-                json={
-                    "access_token": f"tok-{cid}",
-                    "Key": protected,
-                    "Kdf": 0,
-                    "KdfIterations": 1000,
-                },
-            )
-
-        def send(request):
-            import httpx
-
-            who = request.headers["authorization"].removeprefix("Bearer tok-")
-            return httpx.Response(200, json={"id": f"id-{who}", "accessId": f"acc-{who}"})
-
-        tok = r.post(f"{IDENTITY}/connect/token").mock(side_effect=token)
-        r.get(f"{API}/accounts/profile").respond(200, json={"email": EMAIL})
-        snd = r.post(f"{API}/sends").mock(side_effect=send)
-
-        app = _app()
-
-        def run(client, cid):
-            headers = USER | {"x-bitwarden-user-client-id": cid}
-            sid = _session(client, headers)
-            resp = _rpc(
-                client,
-                headers,
-                "tools/call",
-                {"name": "bitwarden_create_text_send", "arguments": {"secret": "s"}},
-                sid,
-                5,
-            )
-            return json.loads(_data(resp)["result"]["content"][0]["text"])
-
-        with TestClient(app) as client:
-            with ThreadPoolExecutor(2) as pool:
-                fa, fb = pool.submit(run, client, "user.A"), pool.submit(run, client, "user.B")
-                a, b = fa.result(), fb.result()
-        assert a["access_id"] == "acc-user.A" and b["access_id"] == "acc-user.B"
-        assert "acc-user.B" not in a["link"] and "acc-user.A" not in b["link"]
-        assert sorted(c.request.headers["authorization"] for c in snd.calls) == [
-            "Bearer tok-user.A",
-            "Bearer tok-user.B",
-        ]
-        assert len(tok.calls) == 2
+    with TestClient(app) as client:
+        with ThreadPoolExecutor(2) as pool:
+            fa, fb = pool.submit(run, client, "user.A"), pool.submit(run, client, "user.B")
+            a, b = fa.result(), fb.result()
+    assert a["access_id"] == "acc-user.A" and b["access_id"] == "acc-user.B"
+    assert "acc-user.B" not in a["link"] and "acc-user.A" not in b["link"]
+    assert len(bw.calls_for("login")) == 2
+    assert len({c["appdata"] for c in bw.calls}) == 2
 
 
 def test_master_password_header_is_read_as_utf8():

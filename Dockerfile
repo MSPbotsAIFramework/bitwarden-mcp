@@ -23,6 +23,19 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY . .
 RUN uv sync --frozen --no-dev
 
+# Official Bitwarden CLI (OSS build), used by bitwarden_create_text_send so that Send
+# encryption always follows Bitwarden's own clients. Bump BW_VERSION + BW_SHA256 together
+# when Bitwarden raises its minimum client version (login then fails with "Please update").
+FROM python:3.12-slim AS bwcli
+ARG BW_VERSION=2026.11.1
+ARG BW_SHA256=242d77fa741230cbc2f4972eecfc709c73e431cb46adfbd6dade1f367e5a5262
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates \
+    && curl -fsSL -o /tmp/bw.zip \
+       "https://github.com/bitwarden/clients/releases/download/cli-v${BW_VERSION}/bw-oss-linux-${BW_VERSION}.zip" \
+    && echo "${BW_SHA256}  /tmp/bw.zip" | sha256sum -c - \
+    && unzip -q /tmp/bw.zip -d /usr/local/bin && chmod 755 /usr/local/bin/bw \
+    && /usr/local/bin/bw --version
+
 # Production stage — slim image, no uv, no build tools
 FROM python:3.12-slim AS production
 
@@ -36,6 +49,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+COPY --from=bwcli /usr/local/bin/bw /usr/local/bin/bw
 
 # Copy virtual environment and source from builder
 COPY --from=builder --chown=bitwarden:bitwarden /app/.venv /app/.venv
