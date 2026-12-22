@@ -228,8 +228,8 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     groups.register(mcp, client_factory)
     sends.register(mcp, send_client_factory, settings.send_headers)
 
-    # Spec-generated tools: every one (reads included) is off by default and is only
-    # registered when the server supplies check_grant (explicit-grant gate).
+    # Spec-generated tools: only ordinary reads are registered (SERVED), shipped switched off: listed and run
+    # only for requests that carry the explicit-tools header (tools/explicit.py), and only with check_grant.
     from .tools import generated
 
     def generated_factory():
