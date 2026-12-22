@@ -95,34 +95,37 @@ class BitwardenClient:
             self._raise_for_status(resp)
             return resp.json() if resp.status_code != 204 and resp.content else None
 
-    async def post(self, path: str, body: Any = None) -> Any:
+    async def post(self, path: str, body: Any = None, params: dict | None = None) -> Any:
         headers = await self._headers()
         async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.post(
                 f"{self._api_url}{path}",
                 headers=headers,
                 json=body,
+                params=self._clean_params(params),
             )
             self._raise_for_status(resp)
             return resp.json() if resp.status_code != 204 and resp.content else None
 
-    async def put(self, path: str, body: Any = None) -> Any:
+    async def put(self, path: str, body: Any = None, params: dict | None = None) -> Any:
         headers = await self._headers()
         async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.put(
                 f"{self._api_url}{path}",
                 headers=headers,
                 json=body,
+                params=self._clean_params(params),
             )
             self._raise_for_status(resp)
             return resp.json() if resp.status_code != 204 and resp.content else None
 
-    async def delete(self, path: str) -> Any:
+    async def delete(self, path: str, params: dict | None = None) -> Any:
         headers = await self._headers()
         async with httpx.AsyncClient(headers=client_headers()) as client:
             resp = await client.delete(
                 f"{self._api_url}{path}",
                 headers=headers,
+                params=self._clean_params(params),
             )
             self._raise_for_status(resp)
             return resp.json() if resp.status_code != 204 and resp.content else None
@@ -134,3 +137,29 @@ class BitwardenClient:
             except Exception:
                 detail = resp.text
             raise BitwardenError(resp.status_code, str(detail))
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools (tools/generated.py): one generic request.
+
+    Reuses BitwardenClient (per-request token exchange, Bitwarden-Client-Version header,
+    BitwardenError on HTTP >= 400). No retries are added: every method is sent exactly once,
+    so a write can never run twice.
+    """
+
+    def __init__(self, client: "BitwardenClient") -> None:
+        self._client = client
+
+    async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
+        if not path.startswith("/"):
+            raise BitwardenError(400, "Invalid path")
+        method = method.upper()
+        if method == "GET":
+            return await self._client.get(path, params)
+        if method == "POST":
+            return await self._client.post(path, json_body, params)
+        if method == "PUT":
+            return await self._client.put(path, json_body, params)
+        if method == "DELETE":
+            return await self._client.delete(path, params)
+        raise BitwardenError(405, f"Unsupported method {method}")
