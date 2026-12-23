@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from mcp.server.fastmcp import FastMCP
 
-from ..api_client import BitwardenClient, BitwardenError
+from ..api_client import BitwardenClient, BitwardenError, change_error_text, require_id
 
 _NO_CREDENTIALS = (
     "Error: No Bitwarden organization credentials configured. Send the headers "
@@ -79,9 +79,10 @@ def register(mcp: FastMCP, client_factory: Callable[[], BitwardenClient | None])
             body["externalId"] = external_id
         try:
             result = await client.post("/public/members", body)
+            require_id(result)
             return json.dumps(result, indent=2)
         except BitwardenError as e:
-            return f"Error: {e}"
+            return change_error_text(e)
 
     @mcp.tool()
     async def bitwarden_reinvite_member(member_id: str) -> str:
@@ -97,7 +98,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], BitwardenClient | None])
             await client.post(f"/public/members/{member_id}/reinvite")
             return f"Reinvite sent to member {member_id}."
         except BitwardenError as e:
-            return f"Error: {e}"
+            return change_error_text(e)
 
     @mcp.tool()
     async def bitwarden_remove_member(member_id: str) -> str:
@@ -113,7 +114,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], BitwardenClient | None])
             await client.delete(f"/public/members/{member_id}")
             return f"Member {member_id} removed from the organization."
         except BitwardenError as e:
-            return f"Error: {e}"
+            return change_error_text(e)
 
     @mcp.tool()
     async def bitwarden_list_member_groups(member_id: str) -> str:
@@ -152,4 +153,4 @@ def register(mcp: FastMCP, client_factory: Callable[[], BitwardenClient | None])
             await client.put(f"/public/members/{member_id}/group-ids", {"groupIds": group_ids})
             return f"Member {member_id} is now in groups: {group_ids}"
         except BitwardenError as e:
-            return f"Error: {e}"
+            return change_error_text(e)
