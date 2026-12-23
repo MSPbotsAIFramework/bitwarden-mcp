@@ -3,6 +3,7 @@
 NEVER_SERVED = ()
 SECRET_TOOLS = {}  # no Public API call returns a password or key in plain text
 UNTESTED = True
+EMPTY_WRITE_UNKNOWN = True  # an empty 200/201/202 to a change is no confirmation; only a real 204 is
 ACK_ID = frozenset(
     {
         "bitwarden_put_public_collections_id",

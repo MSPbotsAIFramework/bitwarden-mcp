@@ -89,8 +89,16 @@ def test_empty_answer_without_id_is_unknown_for_create(net):
     assert out["error"]["retryable"] is False and "may already" in out["error"]["message"]
 
 
-def test_empty_200_is_success_for_delete(net):
+def test_empty_200_is_unknown_for_delete(net):
     net["answer"] = lambda r: httpx.Response(200, content=b"", request=r)
+    out = json.loads(asyncio.run(call(*NEW)))
+    assert out["error"]["retryable"] is False and "Result unknown" in out["error"]["message"]
+    old = asyncio.run(call(*OLD))
+    assert "Result unknown" in old and "retryable: false" in old
+
+
+def test_204_is_success_for_delete(net):
+    net["answer"] = lambda r: httpx.Response(204, request=r)
     assert json.loads(asyncio.run(call(*NEW))) == {"ok": True}
     assert "removed" in asyncio.run(call(*OLD))
 
@@ -158,3 +166,34 @@ def test_old_create_tools_need_an_id(net, answer, name, args):
     net["answer"] = lambda r: httpx.Response(200, content=answer, request=r)
     out = asyncio.run(call(name, args))
     assert "may already have been carried out" in out and "retryable: false" in out
+
+
+HAND_WRITTEN_ACK = [
+    (("bitwarden_remove_member", {"member_id": "m1"}), "Member m1 removed from the organization."),
+    (("bitwarden_reinvite_member", {"member_id": "m1"}), "Reinvite sent to member m1."),
+    (("bitwarden_update_member_groups", {"member_id": "m1", "group_ids": ["g1"]}), "Member m1 is now in groups: ['g1']"),
+]
+
+
+@pytest.mark.parametrize("req,text", HAND_WRITTEN_ACK)
+def test_hand_written_204_keeps_old_text_without_leaking_no_content(net, req, text):
+    net["answer"] = lambda r: httpx.Response(204, request=r)
+    out = asyncio.run(call(*req))
+    assert out == text and "no_content" not in out
+
+
+@pytest.mark.parametrize("req,text", HAND_WRITTEN_ACK)
+def test_hand_written_empty_200_is_unknown(net, req, text):
+    net["answer"] = lambda r: httpx.Response(200, content=b"", request=r)
+    out = asyncio.run(call(*req))
+    assert "Result unknown" in out and "retryable: false" in out
+
+
+@pytest.mark.parametrize("req", [
+    ("bitwarden_invite_member", {"email": "a@b.c"}),
+    ("bitwarden_create_group", {"name": "n"}),
+])
+def test_hand_written_create_on_204_is_unknown_not_leaked(net, req):
+    net["answer"] = lambda r: httpx.Response(204, request=r)
+    out = asyncio.run(call(*req))
+    assert "Result unknown" in out and "no_content" not in out

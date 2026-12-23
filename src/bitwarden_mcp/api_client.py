@@ -149,7 +149,13 @@ class BitwardenClient:
             raise BitwardenError(resp.status_code, str(detail), unknown=change and (resp.status_code >= 500 or resp.status_code == 408))
         if resp.status_code >= 300:
             raise BitwardenError(resp.status_code, "Unexpected redirect; it was not followed.", unknown=change)
-        if resp.status_code == 204 or not resp.content:
+        if change:
+            if resp.status_code == 204:
+                return {"no_content": True}  # a real 204: the change was carried out
+            if not resp.content:
+                # 200/201/202 without a body confirms nothing: the outcome is unknown
+                raise BitwardenError(resp.status_code, "The answer had no body.", unknown=True)
+        elif resp.status_code == 204 or not resp.content:
             return None
         try:
             return resp.json()
