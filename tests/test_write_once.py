@@ -149,3 +149,12 @@ def test_no_tool_returns_plaintext_secrets():
 def test_send_unknown_after_create_step():
     err = send_client.SendError("bitwarden_error", message="x", **send_client.UNKNOWN_FIELDS)
     assert err.payload["retryable"] is False and "may already have been created" in err.payload["outcome"]
+
+
+@pytest.mark.parametrize("answer", [b"", b"{}", b'{"name":"x"}'])
+@pytest.mark.parametrize("name,args", [("bitwarden_invite_member", {"email": "a@b.co", "type": 2}),
+                                       ("bitwarden_create_group", {"name": "g"})])
+def test_old_create_tools_need_an_id(net, answer, name, args):
+    net["answer"] = lambda r: httpx.Response(200, content=answer, request=r)
+    out = asyncio.run(call(name, args))
+    assert "may already have been carried out" in out and "retryable: false" in out

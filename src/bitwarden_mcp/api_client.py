@@ -46,6 +46,12 @@ class BitwardenError(Exception):
         super().__init__(f"Bitwarden API error {status_code}: {message}")
 
 
+def require_id(result: Any) -> None:
+    """A create answers with the new record; an answer without its id says nothing about the outcome."""
+    if not (isinstance(result, dict) and result.get("id")):
+        raise BitwardenError(200, "The answer did not carry the id of the record.", unknown=True)
+
+
 def change_error_text(e: "BitwardenError") -> str:
     """Error text for a hand-written change tool: says whether the change may have happened."""
     if e.status_code == 429:

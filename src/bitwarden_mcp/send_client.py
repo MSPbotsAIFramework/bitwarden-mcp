@@ -117,7 +117,7 @@ class BitwardenSendClient:
                 ["send", "create"],
                 env | {"BW_SESSION": session.strip()},
                 error="bitwarden_error",
-                what="Bitwarden did not create the Send",
+                what="Bitwarden may not have created the Send",
                 stdin=encoded,
                 unknown=True,
             )
