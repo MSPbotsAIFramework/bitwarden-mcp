@@ -8,7 +8,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .api_client import BitwardenClient
+from .api_client import BitwardenClient, GeneratedClient
 from .config import Settings
 from .send_client import BitwardenSendClient, SendCredentials
 
@@ -180,7 +180,7 @@ class GatewayCredentialsMiddleware:
             _gateway_credentials_var.reset(ctx_token)
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     """Build the FastMCP server instance and register all tools."""
     # DNS-rebinding protection is disabled because the container runs behind
     # mcp-gateway on an internal Docker network and is never publicly exposed.
@@ -227,5 +227,15 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     members.register(mcp, client_factory)
     groups.register(mcp, client_factory)
     sends.register(mcp, send_client_factory, settings.send_headers)
+
+    # Spec-generated tools: only ordinary reads are registered (SERVED), shipped switched off: listed and run
+    # only for requests that carry the explicit-tools header (tools/explicit.py), and only with check_grant.
+    from .tools import generated
+
+    def generated_factory():
+        client = client_factory()
+        return None if client is None else GeneratedClient(client)
+
+    generated.register(mcp, generated_factory, check_grant=check_grant)
 
     return mcp
