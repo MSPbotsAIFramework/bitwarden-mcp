@@ -181,10 +181,10 @@ async def test_send_create_failure_is_bitwarden_error(bw):
     msg = "Due to an Enterprise Policy, you are only able to delete an existing Send."
     bw.set(send_error=msg)
     res = parse(await tool(send_client)(secret="s"))
-    assert res == {
-        "error": "bitwarden_error",
-        "message": f"Bitwarden did not create the Send: {msg}",
-    }
+    assert res["error"] == "bitwarden_error"
+    assert res["message"] == f"Bitwarden did not create the Send: {msg}"
+    # the CLI cannot say whether the server acted: outcome unknown, never retryable
+    assert res["retryable"] is False and "may already have been created" in res["outcome"]
 
 
 async def test_missing_cli_is_reported(monkeypatch):

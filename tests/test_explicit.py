@@ -59,7 +59,7 @@ def test_listed_only_with_the_header(rpc):
     original = {t.name for t in asyncio.run(create_mcp_server(gateway_settings()).list_tools())}
     assert set(plain) == original  # without the header: exactly the tools there were before
     new = set(opened) - set(plain)
-    assert new == set(_served("read")) and new
+    assert new == {op["name"] for op in OPS} and new
     assert all(opened[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: opened[n] for n in plain} == plain
     assert set(tools(rpc("tools/list"))) == set(plain)
@@ -80,13 +80,23 @@ def test_a_new_tool_runs_with_the_header(rpc):
 
 
 @pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_restricted_reads(rpc, cls):
+def test_the_header_opens_every_class_and_nothing_else_is_needed(rpc, cls):
     names = _served(cls)
     assert names
-    assert not set(names) & set(tools(rpc("tools/list", headers=OPEN)))
+    plain = tools(rpc("tools/list"))
+    opened = tools(rpc("tools/list", headers=OPEN))
+    assert set(names) <= set(opened) and not set(names) & set(plain)
     for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+        assert "confirm" not in opened[name]["inputSchema"]["properties"]
+        assert opened[name]["_meta"][explicit.MARK] is True
+        assert rpc("tools/call", {"name": name, "arguments": {}}, {})["isError"]  # without the header: unknown tool
     assert not rpc.sent
+
+
+def test_a_change_tool_runs_with_the_header_and_only_the_header(rpc):
+    result = rpc("tools/call", {"name": "bitwarden_delete_public_groups_id", "arguments": {"id": "g1"}}, OPEN)
+    assert not result.get("isError"), result
+    assert [(r.method, r.url.path) for r in rpc.sent] == [("DELETE", "/public/groups/g1")]
 
 
 def test_production_entry_passes_the_gate(monkeypatch):

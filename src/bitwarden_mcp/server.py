@@ -228,7 +228,7 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     groups.register(mcp, client_factory)
     sends.register(mcp, send_client_factory, settings.send_headers)
 
-    # Spec-generated tools: only ordinary reads are registered (SERVED), shipped switched off: listed and run
+    # Spec-generated tools: every class is registered (SERVED), shipped switched off: listed and run
     # only for requests that carry the explicit-tools header (tools/explicit.py), and only with check_grant.
     from .tools import generated
 
@@ -236,6 +236,6 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
         client = client_factory()
         return None if client is None else GeneratedClient(client)
 
-    generated.register(mcp, generated_factory, check_grant=check_grant)
+    generated.register(mcp, generated_factory, check_grant=check_grant, shape=generated._hook("shape"))
 
     return mcp

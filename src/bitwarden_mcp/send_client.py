@@ -32,6 +32,12 @@ STEP_TIMEOUT = 60.0
 MAX_MESSAGE = 300
 
 
+UNKNOWN_FIELDS = {
+    "retryable": False,
+    "outcome": "Result unknown: the Send may already have been created. Check the Send list in Bitwarden first; do not run it again before that.",
+}
+
+
 class SendError(Exception):
     """Structured, secret-free failure. `payload` is returned to the agent as JSON."""
 
@@ -113,6 +119,7 @@ class BitwardenSendClient:
                 error="bitwarden_error",
                 what="Bitwarden did not create the Send",
                 stdin=encoded,
+                unknown=True,
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -120,11 +127,11 @@ class BitwardenSendClient:
             sent = json.loads(out)
         except ValueError:
             raise SendError(
-                "bitwarden_error", message="Unexpected output from the Bitwarden CLI"
+                "bitwarden_error", message="Unexpected output from the Bitwarden CLI", **UNKNOWN_FIELDS
             ) from None
         link = sent.get("accessUrl") if isinstance(sent, dict) else None
         if not link:
-            raise SendError("bitwarden_error", message="Bitwarden returned no Send link")
+            raise SendError("bitwarden_error", message="Bitwarden returned no Send link", **UNKNOWN_FIELDS)
         return {
             "send_id": sent.get("id"),
             "access_id": sent.get("accessId"),
@@ -188,6 +195,7 @@ class BitwardenSendClient:
         error: str,
         what: str,
         stdin: str | None = None,
+        unknown: bool = False,
     ) -> str:
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -210,10 +218,10 @@ class BitwardenSendClient:
         except TimeoutError:
             proc.kill()
             await proc.wait()
-            raise SendError(error, message=f"{what}: timeout") from None
+            raise SendError(error, message=f"{what}: timeout", **(UNKNOWN_FIELDS if unknown else {})) from None
         if proc.returncode != 0:
             detail = self._scrub((err.strip() or out).decode(errors="replace"))
-            raise SendError(error, message=f"{what}: {detail}" if detail else what)
+            raise SendError(error, message=f"{what}: {detail}" if detail else what, **(UNKNOWN_FIELDS if unknown else {}))
         return out.decode(errors="replace")
 
     def _scrub(self, text: str) -> str:

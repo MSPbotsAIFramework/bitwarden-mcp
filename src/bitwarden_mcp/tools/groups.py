@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from mcp.server.fastmcp import FastMCP
 
-from ..api_client import BitwardenClient, BitwardenError
+from ..api_client import BitwardenClient, BitwardenError, change_error_text
 
 _NO_CREDENTIALS = (
     "Error: No Bitwarden organization credentials configured. Send the headers "
@@ -56,4 +56,4 @@ def register(mcp: FastMCP, client_factory: Callable[[], BitwardenClient | None])
             result = await client.post("/public/groups", body)
             return json.dumps(result, indent=2)
         except BitwardenError as e:
-            return f"Error: {e}"
+            return change_error_text(e)
